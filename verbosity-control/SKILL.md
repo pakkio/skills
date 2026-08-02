@@ -1,12 +1,16 @@
 ---
 name: verbosity-control
-description: "Cut output tokens and cost from reasoning models (DeepSeek V4 Flash, OpenAI o-series/GPT-5.x, Gemini thinking) via explicit output contracts, hard token budgets, format constraints, and API-level reasoning-effort control. Trigger phrases: `limit verbosity`, `make it terse`, `reduce tokens`, `concise prompts`, `cut output cost`, `stop over-explaining`."
+description: "Cut token cost two ways: (1) output-side — stop reasoning models from over-explaining via explicit output contracts, hard token budgets, format constraints, and API-level reasoning-effort control; (2) tool-side — route research/search/secret-handling through local MCP servers (context-mode, crawler-search, dotenv) instead of raw Bash/Read/WebFetch so bulk data stays out of the conversation. Trigger phrases: `limit verbosity`, `make it terse`, `reduce tokens`, `concise prompts`, `cut output cost`, `stop over-explaining`, `spare tokens`, `save context`, `use local MCP`, `don't dump raw output`."
 trigger: /terse
 ---
 
 # /terse — Verbosity Control
 
-Stop reasoning models from over-explaining. Reasoning models respond to **explicit output contracts**, not polite requests. Apply these levers in order of impact.
+Stop reasoning models from over-explaining, and stop tool calls from dumping raw bulk data into context. Two independent levers — apply both when relevant.
+
+## Part A: Output-side (model over-explaining)
+
+Reasoning models respond to **explicit output contracts**, not polite requests. Apply these levers in order of impact.
 
 ## 1. Core three-instruction directive (works for most cases)
 
@@ -100,3 +104,52 @@ Never restate it. Never repeat information already in the conversation.
 - **OpenAI o-series / GPT-5.x**: `reasoning_effort` parameter; thinking tokens billed as output.
 - **Gemini (thinking)**: thinking-budget / temperature controls.
 - **Anthropic Claude**: `max_tokens` cap + style directives are most effective.
+
+## Part B: Tool-side (raw bulk data flooding context)
+
+This machine has local MCP servers that keep bulk data out of the conversation. Prefer them over the raw tool whenever the task is "search/analyze/process," not "observe a short fixed result" or "mutate state."
+
+### Decision table
+
+| Task | Don't | Do |
+|---|---|---|
+| Read a big file to summarize/grep/extract from it | `Read` (loads full bytes into context) | `mcp__plugin_context-mode_context-mode__ctx_execute_file` — analysis code runs in a sandbox, only `console.log()` output enters context |
+| Run a shell command whose output you'll filter/count/aggregate | `Bash` | `mcp__plugin_context-mode_context-mode__ctx_batch_execute` (parallel commands, auto-indexed, optional `queries` for inline matches) or `ctx_execute(language:"shell", ...)` |
+| Ask several related questions about anything already indexed | Re-reading files/re-running commands | `mcp__plugin_context-mode_context-mode__ctx_search(queries:[...])` — batch all questions in one call |
+| Fetch a web page/doc to reference later | `WebFetch` inline | `mcp__plugin_context-mode_context-mode__ctx_fetch_and_index` then `ctx_search` |
+| Need full-text/regex search over a set of crawled URLs | Fetching pages one by one | `mcp__crawler-search__crawl_url` to index, then `mcp__crawler-search__search_text` / `search_regex` — only matching snippets return, not full pages |
+| Check/mask/scan for secrets in env files | `cat .env` / `Read` on env files | `mcp__dotenv__get_env_masked`, `mcp__dotenv__scan_file`, `mcp__dotenv__describe_env_value` — values never land in plaintext in context |
+
+### Rules that keep this from backfiring
+
+1. **Read stays correct if you're about to Edit.** Edit needs exact bytes to match against — don't route edit-bound reads through ctx_execute_file.
+2. **Bash stays correct for short fixed output or state mutation** (`git status` on a clean tree, `mkdir`, `git commit`, navigation). Only reroute when you intend to *process* the output.
+3. **File writes always go through native Write/Edit.** `ctx_execute*` sandboxes discard their filesystem — nothing written there persists to disk.
+4. **Batch, don't trickle.** One `ctx_batch_execute` with N commands beats N separate Bash calls; one `ctx_search` with an array of queries beats N separate searches.
+5. **Check before recommending from memory/index.** A cached search hit describes state *when it was indexed* — verify a file/symbol still exists before acting on it if the finding is more than trivially stale.
+
+### Quick recipes
+
+**Summarize a large log file:**
+```
+ctx_execute_file(path="build.log", language="javascript", code="
+  const lines = require('fs').readFileSync('build.log','utf8').split('\\n');
+  const errors = lines.filter(l => /error/i.test(l));
+  console.log(errors.slice(0,20).join('\\n'));
+")
+```
+
+**Parallel repo survey instead of 5 sequential Bash calls:**
+```
+ctx_batch_execute(commands=[
+  {label:"git log", command:"git log --oneline -20"},
+  {label:"deps", command:"cat package.json"},
+  {label:"test files", command:"find . -name '*.test.js'"}
+], queries=["which files changed most recently", "is jest or vitest used"])
+```
+
+**Crawl + search instead of fetching every page:**
+```
+crawl_url(url="https://docs.example.com")
+search_text(query="rate limit")
+```
