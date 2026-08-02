@@ -41,3 +41,15 @@ cp -r verbosity-control ~/.claude/skills/
 OPENROUTER_API_KEY=sk-or-... python benchmarks/ab_terse_test.py   # deepseek v4-flash-0731
 OPENROUTER_API_KEY=sk-or-... python benchmarks/ab_sonnet5.py       # claude-sonnet-5
 ```
+
+## llm-wiki (trigger: `/wiki`)
+
+Maintain a persistent, LLM-built personal knowledge wiki instead of re-deriving knowledge from scratch on every question like plain RAG. Three layers: immutable `raw/` sources, LLM-maintained `pages/` (sources/entities/concepts, cross-referenced with `[[wikilinks]]`), and a `CLAUDE.md` schema encoding the ingest/query/lint workflows. Pattern: [Karpathy's LLM Wiki gist](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f).
+
+Includes implementation notes for building a browsable local viewer (Docsify) on top of the wiki — frontmatter stripping, a `[[wikilink]]` resolver plugin, sidebar/nav generation, and bypassing the SPA router for non-markdown raw files (PDF, `.tex`) — all learned building and debugging a real instance end-to-end.
+
+### Install
+
+```bash
+cp -r llm-wiki ~/.claude/skills/
+```
